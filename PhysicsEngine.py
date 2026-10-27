@@ -39,23 +39,20 @@ class Body:
             return self._currentSim.velvec(self._id)
 
 class Integrator(ABC):
-    def half_step(self, posvecs, velvecs, masses, G, dt):
+    def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         pass
     @abstractmethod
-    def time_step(self, posvecs, velvecs, masses, G, dt):
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         """Integratpr needs to undergo timestepping"""
 
 class LeapfrogIntegrator(Integrator):
-    @njit
     def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         velvecs += accelerationCalc.calc_accelerations(posvecs, masses, G) * dt / 2
-    @njit
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         posvecs += velvecs * dt
         velvecs += accelerationCalc.calc_accelerations(posvecs, masses, G) * dt
 
 class RK4(Integrator):
-    @njit
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         K1r = velvecs
         K1v = accelerationCalc.calc_accelerations(posvecs, masses, G)
@@ -65,6 +62,11 @@ class RK4(Integrator):
         K3v = accelerationCalc.calc_accelerations(posvecs + K2r * dt / 2, masses, G)
         K4r = velvecs + K3v * dt
         K4v = accelerationCalc.calc_accelerations(posvecs + K3r * dt, masses, G)
+        self._njit_rk4_update(posvecs, velvecs, K1r, K2r, K3r, K4r, K1v, K2v, K3v, K4v, dt)
+
+    @staticmethod
+    @njit
+    def _njit_rk4_update(posvecs, velvecs, K1r, K2r, K3r, K4r, K1v, K2v, K3v, K4v, dt):
         posvecs += (K1r + 2*K2r + 2*K3r + K4r) * dt / 6
         velvecs += (K1v + 2*K2v + 2*K3v + K4v) * dt / 6
 
@@ -74,8 +76,12 @@ class AccelerationCalc(ABC):
         """Acceleration must be calculated"""
 
 class NoOptimisation(AccelerationCalc):
-    @njit
     def calc_accelerations(self, posvecs, masses, G):
+        return self._calc_accelerations_njit(posvecs, masses, G)
+    
+    @staticmethod
+    @njit
+    def _calc_accelerations_njit(self, posvecs, masses, G):
         n = len(masses)
         accelerations = np.zeros((n,3))
         for i in range(n):
@@ -105,7 +111,7 @@ class Sim:
         self._masses = np.append(self._masses, body.mass())
         body._addToSim(self, len(self._bodies))
     def step(self):
-        self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt)
+        self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
         self._time += self._dt
     def start_sim(self):
-        self._integrator.half_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt)
+        self._integrator.half_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
