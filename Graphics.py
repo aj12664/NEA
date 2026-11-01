@@ -93,21 +93,70 @@ def translation_matrix(translation):
     mat[2, 3] = translation[2]
     return mat
 
+def scale_matrix(SF):
+    sm = np.identity(4, dtype=np.float32)
+    sm[0, 0] = SF
+    sm[1, 1] = SF
+    sm[2, 2] = SF
+    return sm
+
+def look_at_matrix(cam, target, True_up):
+    target = np.asarray(target, dtype=np.float32)
+    cam = np.asarray(cam, dtype=np.float32)
+    True_up = np.asarray(True_up, dtype=np.float32)
+    nonNormForward = target - cam
+    forward = nonNormForward / np.linalg.norm(nonNormForward)
+    nonNormRight = np.cross(forward, True_up)
+    right = nonNormRight / np.linalg.norm(nonNormRight)
+    up = np.cross(right, forward)
+    camera = np.zeros((4,4), dtype=np.float32)
+    camera[0, 0:3] = right
+    camera[1, 0:3] = up
+    camera[2, 0:3] = -forward
+    camera[3,3] = 1
+    camera[0, 3] = -np.dot(right, cam)
+    camera[1, 3] = -np.dot(up, cam)
+    camera[2, 3] = np.dot(forward, cam)
+    return camera
+
+
+class Shaders():
+    def __init__(self, vertex_shader, fragment_shader):
+        self._shader = compileProgram(compileShader(vertex_shader, GL_VERTEX_SHADER),compileShader(fragment_shader, GL_FRAGMENT_SHADER))
+    def use(self):
+        glUseProgram(self._shader)
+
+    def pass_mat(self, shaderName, matrix):
+        matrix = np.asarray(matrix, dtype=np.float32)
+        glUniformMatrix4fv(glGetUniformLocation(self._shader, shaderName), 1, GL_FALSE, matrix)
+    def pass_vec(self, shaderName, vector):
+        vector = np.asarray(vector, dtype=np.float32)
+        glUniform3fv(glGetUniformLocation(self._shader, shaderName), 1, vector)
+    def pass_float(self, shaderName, value):
+        glUniform1f(glGetUniformLocation(self._shader, shaderName), value)
+    def pass_int(self, shaderName, value):
+        glUniform1i(glGetUniformLocation(self._shader, shaderName), value)
+    def pass_bool(self, shaderName, value):
+        glUniform1i(glGetUniformLocation(self._shader, shaderName), int(value))
+    def delete(self):
+        glDeleteProgram(self._shader)
+
+
 class SphereMesh():
     def __init__(self, radius, sf):
         BASE_STACKS = 9
         BASE_SECTORS = 18
         self.radius = radius
         self.sf = sf
-        self.stacks = sf * BASE_STACKS
-        self.sectors = sf * BASE_SECTORS
+        self.stacks = int(sf * BASE_STACKS)
+        self.sectors = int(sf * BASE_SECTORS)
         self.vertices, self.normals, self.indices = self.generate_sphere_mesh(radius, self.stacks, self.sectors)
         self.vao = None
         self.vbo = None
         self.ebo = None
         self.passToGPU()
 
-    def generate_sphere_mesh(radius, stacks, sectors):
+    def generate_sphere_mesh(self,radius, stacks, sectors):
         svertices = []
         snormals = []
         triangles = []
@@ -142,7 +191,7 @@ class SphereMesh():
 
     def passToGPU(self):
         #Makes mathematics easier by combining into one array
-        sphereData = np.hstack((self.vertices, self.normals)).astype(np.float32)
+        sphereData = np.hstack((self.vertices, self.normals)).astype(np.float32).flatten()
         #Generates VBO VAO and EBO objects
         self.vao = glGenVertexArrays(1)
         self.vbo = glGenBuffers(1)
@@ -167,14 +216,50 @@ class SphereMesh():
     def deleteFromGPU(self):
         #This ensures that the GPU memory is freed when the object is deleted
         if self.vbo is not None:
-            glDeleteBuffers(1, [self.vbo])
+            glDeleteBuffers(1, self.vbo)
             self.vbo = None
             
         if self.ebo is not None:
-            glDeleteBuffers(1, [self.ebo])
+            glDeleteBuffers(1, self.ebo)
             self.ebo = None
             
         if self.vao is not None:
-            glDeleteVertexArrays(1, [self.vao])
+            glDeleteVertexArrays(1, self.vao)
             self.vao = None
-        
+
+    def draw_sphere(self, pos, view, proj, shader):
+        model = np.dot(translation_matrix(pos), scale_matrix(self.radius).astype(np.float32))
+
+        glUseProgram(shader)
+        glUniformMatrix4fv(glGetUniformLocation(shader, "model"), 1, GL_TRUE, model)
+        glUniformMatrix4fv(glGetUniformLocation(shader, "view"), 1, GL_TRUE, view)
+        glUniformMatrix4fv(glGetUniformLocation(shader, "projection"), 1, GL_TRUE, proj)
+
+        glBindVertexArray(self.vao)
+        glDrawElements(GL_TRIANGLES, len(self.indices), GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        glBindVertexArray(0)
+
+class Camera():
+    def __init__(self, pos, yaw, pitch, FOV, aspect_ratio, near_clip, far_clip, sens, speed):
+        self._pos = pos
+        self._yaw = yaw
+        self._pitch = pitch
+        self._FOV = FOV
+        self._aspect_ratio = aspect_ratio
+        self._near_clip = near_clip
+        self._far_clip = far_clip
+        self._sens = sens
+        self._speed = speed
+
+    def _front(self):
+        #Converts angles to direction vector#
+        x = np.sin(self._yaw) * np.cos(self._pitch)
+        y = np.sin(self._pitch)
+        z = -np.cos(self._yaw) * np.cos(self._pitch)
+        return np.array(x,y,z)
+    def pos(self):
+        return self._pos
+    def view_matrix(self):
+        return look_at_matrix(self._pos, self._pos + self._front(), np.array([0,1,0]))
+    def projection_matrix(self):
+        return perspective_matrix(self._FOV, self._aspect_ratio, self._far_clip, self._near_clip)
