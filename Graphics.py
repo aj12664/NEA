@@ -8,8 +8,8 @@ import ctypes
 VERTEX_SHADER = """
 #version 330
 //Variables we bring: on top is the vector position of our VBOs that will be passed in to location 0, bottom is the normal of the vector for lighting put into location 1
-location(location = 0) in vec3 attribute_Position;
-location(location = 1) in vec3 attribute_Normal;
+layout(location = 0) in vec3 attribute_Position;
+layout(location = 1) in vec3 attribute_Normal;
 
 /*All matrices: the top matrix is the model matrix and describes all transofrmations rolled into one rotation translation and scalars, this transforms the vector stored in the VBO to position in 3D space in the sim
 The veiw matrix is defined by the camera matrix and decides how the coordinates are defined by the camera rotation so that we rotate the entire sim not the cameras veiw
@@ -128,7 +128,7 @@ class Shaders():
 
     def pass_mat(self, shaderName, matrix):
         matrix = np.asarray(matrix, dtype=np.float32)
-        glUniformMatrix4fv(glGetUniformLocation(self._shader, shaderName), 1, GL_FALSE, matrix)
+        glUniformMatrix4fv(glGetUniformLocation(self._shader, shaderName), 1, GL_TRUE, matrix)
     def pass_vec(self, shaderName, vector):
         vector = np.asarray(vector, dtype=np.float32)
         glUniform3fv(glGetUniformLocation(self._shader, shaderName), 1, vector)
@@ -143,20 +143,20 @@ class Shaders():
 
 
 class SphereMesh():
-    def __init__(self, radius, sf):
+    def __init__(self, sf):
         BASE_STACKS = 9
         BASE_SECTORS = 18
-        self.radius = radius
+        self.radius = 1.0
         self.sf = sf
         self.stacks = int(sf * BASE_STACKS)
         self.sectors = int(sf * BASE_SECTORS)
-        self.vertices, self.normals, self.indices = self.generate_sphere_mesh(radius, self.stacks, self.sectors)
+        self.vertices, self.normals, self.indices = self.generate_sphere_mesh(self.stacks, self.sectors)
         self.vao = None
         self.vbo = None
         self.ebo = None
         self.passToGPU()
 
-    def generate_sphere_mesh(self,radius, stacks, sectors):
+    def generate_sphere_mesh(self, stacks, sectors):
         svertices = []
         snormals = []
         triangles = []
@@ -168,12 +168,12 @@ class SphereMesh():
                 theta = (2*j*np.pi)/sectors
 
                 #Defines vertices based on current angles
-                x = (radius * np.cos(phi) * np.cos(theta))
-                y = (radius * np.cos(phi) * np.sin(theta))
-                z = radius * np.sin(phi)
+                x = (self.radius * np.cos(phi) * np.cos(theta))
+                y = (self.radius * np.cos(phi) * np.sin(theta))
+                z = self.radius * np.sin(phi)
 
                 svertices.append([x,y,z])
-                snormals.append([x/radius, y/radius, z/radius])
+                snormals.append([x/self.radius, y/self.radius, z/self.radius])
         
         for i in range(stacks):
             for j in range(sectors):
@@ -227,21 +227,14 @@ class SphereMesh():
             glDeleteVertexArrays(1, self.vao)
             self.vao = None
 
-    def draw_sphere(self, pos, view, proj, shader):
-        model = np.dot(translation_matrix(pos), scale_matrix(self.radius).astype(np.float32))
-
-        glUseProgram(shader)
-        glUniformMatrix4fv(glGetUniformLocation(shader, "model"), 1, GL_TRUE, model)
-        glUniformMatrix4fv(glGetUniformLocation(shader, "view"), 1, GL_TRUE, view)
-        glUniformMatrix4fv(glGetUniformLocation(shader, "projection"), 1, GL_TRUE, proj)
-
+    def draw_sphere(self):
         glBindVertexArray(self.vao)
         glDrawElements(GL_TRIANGLES, len(self.indices), GL_UNSIGNED_INT, ctypes.c_void_p(0))
         glBindVertexArray(0)
 
 class Camera():
     def __init__(self, pos, yaw, pitch, FOV, aspect_ratio, near_clip, far_clip, sens, speed):
-        self._pos = pos
+        self._pos = np.asarray(pos, dtype=np.float32)
         self._yaw = yaw
         self._pitch = pitch
         self._FOV = FOV
@@ -256,10 +249,82 @@ class Camera():
         x = np.sin(self._yaw) * np.cos(self._pitch)
         y = np.sin(self._pitch)
         z = -np.cos(self._yaw) * np.cos(self._pitch)
-        return np.array(x,y,z)
+        return np.array([x, y, z])
     def pos(self):
         return self._pos
     def view_matrix(self):
         return look_at_matrix(self._pos, self._pos + self._front(), np.array([0,1,0]))
     def projection_matrix(self):
         return perspective_matrix(self._FOV, self._aspect_ratio, self._far_clip, self._near_clip)
+    def set_aspect_ratio(self, width, height):
+        if height == 0:
+            height = 1
+        self._aspect_ratio = width / height
+    def turn(self, dx, dy):
+        self._yaw += dx * self._sens
+        self._pitch -= dy * self._sens
+        #Stops going to pi to prevent division by zero
+        self._pitch = max(-1.55334, min(1.55334, self._pitch))
+    def move_forward(self, ds):
+        self._pos += self._front() * ds * self._speed
+    def reset(self, pos, dir):
+        self._pos = pos
+        dnonNorm = dir-pos
+        d = dnonNorm / np.linalg.norm(dnonNorm)
+        self._yaw = np.atan2(d[0], -d[2])
+        self._pitch = np.asin(d[1])
+
+
+class DirectionalLight():
+    def __init__(self, dir, ambient_light, diffuse_light, specular_light):
+        dir = np.asarray(dir, dtype=np.float32)
+        self.direction = np.array(dir/np.linalg.norm(dir), dtype=np.float32)
+        self.ambient_light = np.array(ambient_light, dtype=np.float32)
+        self.diffuse_light = np.array(diffuse_light, dtype=np.float32)
+        self.specular_light = np.array(specular_light, dtype=np.float32)
+
+    def pass_to_shader(self, shader):
+        shader.pass_vec("lightDir", self.direction)
+        shader.pass_vec("ambientLight", self.ambient_light)
+        shader.pass_vec("diffuseLight", self.diffuse_light)
+        shader.pass_vec("specularLight", self.specular_light)
+
+class Renderer():
+    def __init__(self, shader, mesh, cam, light):
+            self._shader = shader
+            self._mesh = mesh
+            self._cam = cam
+            self._light = light
+
+            glEnable(GL_DEPTH_TEST)
+            self._shader.use()
+            self._light.pass_to_shader(shader)
+            self._shader.pass_float("shininess", 32)
+
+    def render_frame(self, simulation):
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        self._shader.use()
+        self._shader.pass_mat("view", self._cam.view_matrix())
+        self._shader.pass_mat("projection", self._cam.projection_matrix())
+        self._shader.pass_vec("viewPosition", self._cam.pos())
+        for body in simulation.bodies():
+            self._draw_body(body)
+
+    def _draw_body(self, body):
+        MIN_RADIUS = 0.03
+        SF = 2000.0
+        pos = body.posvec()
+        radius = max(body.radius()*SF, MIN_RADIUS)
+        model = np.dot(translation_matrix(pos), scale_matrix(radius).astype(np.float32))
+
+        self._shader.pass_mat("model", model)
+        self._shader.pass_vec("colour", body.colour())
+        self._mesh.draw_sphere()
+
+    def resize(self, width, height):
+        glViewport(0, 0, width, height)
+        self._cam.set_aspect_ratio(width, height)
+
+    def cleanup(self):
+        self._mesh.deleteFromGPU()
+        self._shader.delete()
