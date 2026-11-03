@@ -26,7 +26,7 @@ out vec3 normal;
 void main(){
     fragPosition = vec3(model * vec4(attribute_Position, 1.0));
     // Ensures lighting is calculated correctly even if non uniform transforms are applied
-    normal = mat3(transpose(inverse(model)));
+    normal = mat3(transpose(inverse(model))) * attribute_Normal;
     //Passed directly to openGL to tell it where to draw vertex
     gl_Position = projection * view * model * vec4(attribute_Position, 1.0);
 }
@@ -268,8 +268,8 @@ class Camera():
     def move_forward(self, ds):
         self._pos += self._front() * ds * self._speed
     def reset(self, pos, dir):
-        self._pos = pos
-        dnonNorm = dir-pos
+        self._pos = np.asarray(pos, dtype=np.float32)
+        dnonNorm = np.asarray(dir, dtype=np.float32) - self._pos
         d = dnonNorm / np.linalg.norm(dnonNorm)
         self._yaw = np.atan2(d[0], -d[2])
         self._pitch = np.asin(d[1])
@@ -312,9 +312,10 @@ class Renderer():
 
     def _draw_body(self, body):
         MIN_RADIUS = 0.03
+        MAX_RADIUS = 0.3
         SF = 2000.0
         pos = body.posvec()
-        radius = max(body.radius()*SF, MIN_RADIUS)
+        radius = min(max(body.radius()*SF, MIN_RADIUS), MAX_RADIUS)
         model = np.dot(translation_matrix(pos), scale_matrix(radius).astype(np.float32))
 
         self._shader.pass_mat("model", model)

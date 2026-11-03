@@ -1,6 +1,7 @@
 import numpy as np
 from numba import njit
 from abc import ABC, abstractmethod
+import scipy
 
 adjusted_G = 4*np.pi**2  # Makes earth orbit 1 time unit with distance in AU and mass in solar masses
 dt = 1/1000
@@ -81,7 +82,7 @@ class NoOptimisation(AccelerationCalc):
     
     @staticmethod
     @njit
-    def _calc_accelerations_njit(self, posvecs, masses, G):
+    def _calc_accelerations_njit(posvecs, masses, G):
         n = len(masses)
         accelerations = np.zeros((n,3))
         for i in range(n):
@@ -93,11 +94,20 @@ class NoOptimisation(AccelerationCalc):
 class BarnesHut(AccelerationCalc):
     def __init__(self, theta):
         self.theta = theta
+    
+    def calc_accelerations(self, posvecs, masses, G):
+        return self._calc_accelerations_barnes_hut(posvecs, masses, G, self.theta)
+
+    @staticmethod
+    @njit    
+    def _calc_accelerations_barnes_hut(posvecs, masses, G, theta):
+        pass
 class Sim:
-    def __init__(self, G, dt, integrator):
+    def __init__(self, G, dt, integrator, accelerationCalc):
         self._G = G
         self._dt = dt
         self._integrator = integrator
+        self._accelerationCalc = accelerationCalc
         self._masses = np.empty(0)
         self._posvecs = np.empty((0, 3))
         self._velvecs = np.empty((0, 3))
@@ -109,9 +119,15 @@ class Sim:
         self._posvecs = np.vstack((self._posvecs, body.posvec()))
         self._velvecs = np.vstack((self._velvecs, body.velvec()))
         self._masses = np.append(self._masses, body.mass())
-        body._addToSim(self, len(self._bodies))
+        body._addToSim(self, len(self._bodies)-1)
     def step(self):
         self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
         self._time += self._dt
     def start_sim(self):
         self._integrator.half_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
+    def bodies(self):
+        return self._bodies
+    def posvec(self, id):
+        return self._posvecs[id]
+    def velvec(self, id):
+        return self._velvecs[id]
