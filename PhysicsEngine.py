@@ -39,6 +39,38 @@ class Body:
         else:
             return self._currentSim.velvec(self._id)
 
+@njit(cache=True)
+def _calc_accelerations_njit_direct(posvecs, masses, G):
+    n = len(masses)
+    accelerations = np.zeros((n, 3))
+    for i in range(n):
+        for j in range(n):
+            if i != j:
+                accelerations[i] += (G * masses[j] * (posvecs[j]-posvecs[i])) / ((np.linalg.norm(posvecs[j]-posvecs[i]))**3)
+    return accelerations
+
+@njit(cache=True)
+def _rk4_time_step_njit(posvecs, velvecs, masses, G, dt):
+    K1r = velvecs
+    K1v = _calc_accelerations_njit_direct(posvecs, masses, G)
+    K2r = velvecs + K1v * dt / 2
+    K2v = _calc_accelerations_njit_direct(posvecs + K1r * dt / 2, masses, G)
+    K3r = velvecs + K2v * dt / 2
+    K3v = _calc_accelerations_njit_direct(posvecs + K2r * dt / 2, masses, G)
+    K4r = velvecs + K3v * dt
+    K4v = _calc_accelerations_njit_direct(posvecs + K3r * dt, masses, G)
+    posvecs += (K1r + 2*K2r + 2*K3r + K4r) * dt / 6
+    velvecs += (K1v + 2*K2v + 2*K3v + K4v) * dt / 6
+
+@njit(cache=True)
+def _leapfrog_half_step_njit(posvecs, velvecs, masses, G, dt):
+    velvecs += _calc_accelerations_njit_direct(posvecs, masses, G) * dt / 2
+
+@njit(cache=True)
+def _leapfrog_time_step_njit(posvecs, velvecs, masses, G, dt):
+    posvecs += velvecs * dt
+    velvecs += _calc_accelerations_njit_direct(posvecs, masses, G) * dt
+
 class Integrator(ABC):
     def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         pass
@@ -48,28 +80,26 @@ class Integrator(ABC):
 
 class LeapfrogIntegrator(Integrator):
     def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        velvecs += accelerationCalc.calc_accelerations(posvecs, masses, G) * dt / 2
+        if isinstance(accelerationCalc, NoOptimisation):
+            _leapfrog_half_step_njit(posvecs, velvecs, masses, G, dt)
+        else:
+            #Barnes-Hut
+            pass
+
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        posvecs += velvecs * dt
-        velvecs += accelerationCalc.calc_accelerations(posvecs, masses, G) * dt
+        if isinstance(accelerationCalc, NoOptimisation):
+            _leapfrog_time_step_njit(posvecs, velvecs, masses, G, dt)
+        else:
+            #Barnes-Hut
+            pass
 
 class RK4(Integrator):
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        K1r = velvecs
-        K1v = accelerationCalc.calc_accelerations(posvecs, masses, G)
-        K2r = velvecs + K1v * dt / 2
-        K2v = accelerationCalc.calc_accelerations(posvecs + K1r * dt / 2, masses, G)
-        K3r = velvecs + K2v * dt / 2
-        K3v = accelerationCalc.calc_accelerations(posvecs + K2r * dt / 2, masses, G)
-        K4r = velvecs + K3v * dt
-        K4v = accelerationCalc.calc_accelerations(posvecs + K3r * dt, masses, G)
-        self._njit_rk4_update(posvecs, velvecs, K1r, K2r, K3r, K4r, K1v, K2v, K3v, K4v, dt)
-
-    @staticmethod
-    @njit
-    def _njit_rk4_update(posvecs, velvecs, K1r, K2r, K3r, K4r, K1v, K2v, K3v, K4v, dt):
-        posvecs += (K1r + 2*K2r + 2*K3r + K4r) * dt / 6
-        velvecs += (K1v + 2*K2v + 2*K3v + K4v) * dt / 6
+        if isinstance(accelerationCalc, NoOptimisation):
+            _rk4_time_step_njit(posvecs, velvecs, masses, G, dt)
+        else:
+            #Barnes-Hut
+            pass
 
 class AccelerationCalc(ABC):
     @abstractmethod
@@ -78,26 +108,13 @@ class AccelerationCalc(ABC):
 
 class NoOptimisation(AccelerationCalc):
     def calc_accelerations(self, posvecs, masses, G):
-        return self._calc_accelerations_njit(posvecs, masses, G)
-    
-    @staticmethod
-    @njit
-    def _calc_accelerations_njit(posvecs, masses, G):
-        n = len(masses)
-        accelerations = np.zeros((n,3))
-        for i in range(n):
-            for j in range(n):
-                if i != j:
-                    accelerations[i] += (G * masses[j] * (posvecs[j]-posvecs[i])) / ((np.linalg.norm(posvecs[j]-posvecs[i]))**3)
-        return accelerations
+        return _calc_accelerations_njit_direct(posvecs, masses, G)
 
 class BarnesHut(AccelerationCalc):
     def __init__(self, theta):
         self.theta = theta
-    
     def calc_accelerations(self, posvecs, masses, G):
         return self._calc_accelerations_barnes_hut(posvecs, masses, G, self.theta)
-
     @staticmethod
     @njit    
     def _calc_accelerations_barnes_hut(posvecs, masses, G, theta):

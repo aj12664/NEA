@@ -31,6 +31,14 @@ def assemble_solar_system(sim):
     sim.add_body(uranus)
     sim.add_body(neptune)
 
+def assemlbe_random_system(sim, num_bodies):
+    for i in range(num_bodies):
+        mass = np.random.uniform(1e-5, 1e-2)
+        radius = np.random.uniform(1e-5, 1e-3)
+        pos = np.random.uniform(-10, 10, size=3)
+        vel = np.random.uniform(-0.01, 0.01, size=3)
+        body = Body(i, mass, radius, pos, vel)
+        sim.add_body(body)
 
 class APP():
     def __init__(self):
@@ -55,7 +63,8 @@ class APP():
         self._integrator = LeapfrogIntegrator()
         self._accelerationCalc = NoOptimisation()
         self._sim = Sim(adjusted_G, dt, self._integrator, self._accelerationCalc)
-        assemble_solar_system(self._sim)
+        #assemble_solar_system(self._sim)
+        assemlbe_random_system(self._sim, 100)
         self._sim.start_sim()
         self._clock = pygame.time.Clock()
         self._running = True
