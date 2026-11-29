@@ -2,6 +2,7 @@ from OpenGL.GL import *
 from OpenGL.GL.shaders import compileProgram, compileShader
 import numpy as np
 import ctypes
+from abc import ABC, abstractmethod
 
 #Shaders
 
@@ -141,8 +142,58 @@ class Shaders():
     def delete(self):
         glDeleteProgram(self._shader)
 
+class Mesh(ABC):
+    def __init__(self):
+        self.vao = None
+        self.vbo = None
+        self.ebo = None
+        self.passToGPU()
 
-class SphereMesh():
+    def passToGPU(self):
+        #Makes mathematics easier by combining into one array
+        Data = np.hstack((self.vertices, self.normals)).astype(np.float32).flatten()
+        #Generates VBO VAO and EBO objects
+        self.vao = glGenVertexArrays(1)
+        self.vbo = glGenBuffers(1)
+        self.ebo = glGenBuffers(1)
+        #Binds VAO
+        glBindVertexArray(self.vao)
+        #Uploads vertices to GPU
+        glBindBuffer(GL_ARRAY_BUFFER, self.vbo)
+        glBufferData(GL_ARRAY_BUFFER, Data.nbytes, Data, GL_STATIC_DRAW)
+        #Uploads indices to GPU
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, self.ebo)
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, self.indices.nbytes, self.indices, GL_STATIC_DRAW)
+        #Position and normal attributes passed to the shader
+        glEnableVertexAttribArray(0)
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * Data.itemsize, ctypes.c_void_p(0))
+        glEnableVertexAttribArray(1)
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * Data.itemsize, ctypes.c_void_p(int(3 * Data.itemsize)))
+
+        #Unbind VAO and VBO so that there are no modifications
+        glBindVertexArray(0)
+        glBindBuffer(GL_ARRAY_BUFFER, 0)
+
+    def deleteFromGPU(self):
+        #This ensures that the GPU memory is freed when the object is deleted
+        if self.vbo is not None:
+            glDeleteBuffers(1, self.vbo)
+            self.vbo = None
+            
+        if self.ebo is not None:
+            glDeleteBuffers(1, self.ebo)
+            self.ebo = None
+            
+        if self.vao is not None:
+            glDeleteVertexArrays(1, self.vao)
+            self.vao = None
+
+    def draw(self):
+        glBindVertexArray(self.vao)
+        glDrawElements(GL_TRIANGLES, len(self.indices), GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        glBindVertexArray(0)
+
+class SphereMesh(Mesh):
     def __init__(self, sf):
         BASE_STACKS = 9
         BASE_SECTORS = 18
@@ -151,10 +202,7 @@ class SphereMesh():
         self.stacks = int(sf * BASE_STACKS)
         self.sectors = int(sf * BASE_SECTORS)
         self.vertices, self.normals, self.indices = self.generate_sphere_mesh(self.stacks, self.sectors)
-        self.vao = None
-        self.vbo = None
-        self.ebo = None
-        self.passToGPU()
+        super().__init__()
 
     def generate_sphere_mesh(self, stacks, sectors):
         svertices = []
@@ -189,49 +237,40 @@ class SphereMesh():
         
         return np.array(svertices, dtype=np.float32), np.array(snormals, dtype=np.float32), np.array(triangles, dtype=np.int32).flatten()
 
-    def passToGPU(self):
-        #Makes mathematics easier by combining into one array
-        sphereData = np.hstack((self.vertices, self.normals)).astype(np.float32).flatten()
-        #Generates VBO VAO and EBO objects
-        self.vao = glGenVertexArrays(1)
-        self.vbo = glGenBuffers(1)
-        self.ebo = glGenBuffers(1)
-        #Binds VAO
-        glBindVertexArray(self.vao)
-        #Uploads vertices to GPU
-        glBindBuffer(GL_ARRAY_BUFFER, self.vbo)
-        glBufferData(GL_ARRAY_BUFFER, sphereData.nbytes, sphereData, GL_STATIC_DRAW)
-        #Uploads indices to GPU
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, self.ebo)
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, self.indices.nbytes, self.indices, GL_STATIC_DRAW)
-        #Position and normal attributes passed to the shader
-        glEnableVertexAttribArray(0)
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sphereData.itemsize, ctypes.c_void_p(0))
-        glEnableVertexAttribArray(1)
-        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sphereData.itemsize, ctypes.c_void_p(int(3 * sphereData.itemsize)))
+class VectorMesh(Mesh):
+    def __init__(self, sectors):
+        self._sectors = sectors
+        self._cylinder_length = 20
+        self._cylinder_radius = 5
+        self._cone_height = 8
+        self._cone_radius = self._cone_height / 2
 
-        #Unbind VAO and VBO so that there are no modifications
-        glBindVertexArray(0)
-        glBindBuffer(GL_ARRAY_BUFFER, 0)
-    def deleteFromGPU(self):
-        #This ensures that the GPU memory is freed when the object is deleted
-        if self.vbo is not None:
-            glDeleteBuffers(1, self.vbo)
-            self.vbo = None
-            
-        if self.ebo is not None:
-            glDeleteBuffers(1, self.ebo)
-            self.ebo = None
-            
-        if self.vao is not None:
-            glDeleteVertexArrays(1, self.vao)
-            self.vao = None
+    def generate_vector_mesh(self, cone_radius, cone_height, cylinder_radius, cylinder_length, sectors):
+        #Cylinder
+        cvertices = []
+        cnormals = []
+        ctriangles = []
+        thetas = 2 * np.pi * np.arrange(sectors + 1) / sectors
+        #Cylinder body
+        for i in range(sectors + 1):
+            x = np.cos(thetas[i])
+            y = np.sin(thetas[i])
+            #Bottom
+            cvertices.append([cylinder_radius * x, cylinder_radius * y, 0])
+            cnormals.append([x, y, 0])
+            #Top
+            cvertices.append([cylinder_radius * x, cylinder_radius * y, 0])
+            cnormals.append([x, y, 10])
+        
+        cvertices.append(0,0,0)
+        middle = len(cvertices)
+        for i in range(sectors):
+            k = i * 2
+            ctriangles.append([k, k+2, k+1])
+            ctriangles.append([k+1, k+2, k+3])
 
-    def draw_sphere(self):
-        glBindVertexArray(self.vao)
-        glDrawElements(GL_TRIANGLES, len(self.indices), GL_UNSIGNED_INT, ctypes.c_void_p(0))
-        glBindVertexArray(0)
-
+            #Cylinder bottom
+            ctriangles.append([k, k+2, middle])
 class Camera():
     def __init__(self, pos, yaw, pitch, FOV, aspect_ratio, near_clip, far_clip, sens, speed):
         self._pos = np.asarray(pos, dtype=np.float32)
@@ -320,7 +359,7 @@ class Renderer():
 
         self._shader.pass_mat("model", model)
         self._shader.pass_vec("colour", body.colour())
-        self._mesh.draw_sphere()
+        self._mesh.draw()
 
     def resize(self, width, height):
         glViewport(0, 0, width, height)
