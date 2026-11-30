@@ -38,6 +38,12 @@ class Body:
             return self._velvec
         else:
             return self._currentSim.velvec(self._id)
+    def accvec(self):
+        if not self._currentSim:
+            return np.array([0,0,0])
+        else:
+            return self._currentSim.accvec(self._id)
+    
 
 def calc_barnes_hut(theta):
     pass
@@ -61,9 +67,10 @@ def calc_accelerations_njit(posvecs, masses, G):
     return accelerations
 
 @njit(cache=True, parallel=True, fastmath=True)
-def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc):
+def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
+    accvecs = accelerationCalc(posvecs, masses, G)
     K1r = velvecs.copy()
-    K1v = accelerationCalc(posvecs, masses, G)
+    K1v = accvecs
     K2r = velvecs + K1v * dt / 2
     K2v = accelerationCalc(posvecs + K1r * dt / 2, masses, G)
     K3r = velvecs + K2v * dt / 2
@@ -74,26 +81,27 @@ def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc):
     velvecs += (K1v + 2*K2v + 2*K3v + K4v) * dt / 6
 
 @njit(cache=True, parallel=True, fastmath=True)
-def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc):
+def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
+    accvecs = accelerationCalc(posvecs, masses, G)
     posvecs += velvecs * dt
-    velvecs += accelerationCalc(posvecs, masses, G) * dt
+    velvecs += accvecs * dt
 
 class Integrator(ABC):
     def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         pass
     @abstractmethod
-    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
         """Integratpr needs to undergo timestepping"""
 
 class LeapfrogIntegrator(Integrator):
     def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
         velvecs += accelerationCalc.njit(posvecs, masses, G) * dt / 2
-    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit)
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
+        LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
 
 class RK4(Integrator):
-    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit)
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
+        RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
 
 class AccelerationCalc(ABC):
     def __init__(self, func):
@@ -117,6 +125,7 @@ class Sim:
         self._masses = np.empty(0)
         self._posvecs = np.empty((0, 3))
         self._velvecs = np.empty((0, 3))
+        self._accvecs = np.empty((0,3))
         self._bodies = []
         self._time = 0
         self._simstart = False
@@ -125,9 +134,10 @@ class Sim:
         self._posvecs = np.vstack((self._posvecs, body.posvec()))
         self._velvecs = np.vstack((self._velvecs, body.velvec()))
         self._masses = np.append(self._masses, body.mass())
+        self._accvecs = np.vstack((self._accvecs, body.accvec()))
         body._addToSim(self, len(self._bodies)-1)
     def step(self):
-        self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
+        self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc, self._accvecs)
         self._time += self._dt
     def start_sim(self):
         self._integrator.half_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
@@ -137,3 +147,5 @@ class Sim:
         return self._posvecs[id]
     def velvec(self, id):
         return self._velvecs[id]
+    def accvec(self, id):
+        return self._accvecs[id]

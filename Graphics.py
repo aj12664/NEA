@@ -94,6 +94,19 @@ def translation_matrix(translation):
     mat[2, 3] = translation[2]
     return mat
 
+def rotation_matrix(vector):
+    vector = np.array(vector)
+    ref = np.array([0,1,0])
+    direc = np.linalg.norm(vector)
+    right = np.cross(ref, direc)
+    up = np.cross(direc, right)
+    mat = np.identity(4, dtype=np.float32)
+    mat[0, 0:3] = right
+    mat[1, 0:3] = up
+    mat[2, 0:3] = direc
+
+    return mat
+
 def scale_matrix(SF):
     sm = np.identity(4, dtype=np.float32)
     sm[0, 0] = SF
@@ -239,13 +252,18 @@ class SphereMesh(Mesh):
 
 class VectorMesh(Mesh):
     def __init__(self, sectors):
+        BASE_C_RADIUS = 5
+        BASE_C_LENGTH = 20
+        BASE_CO_HEIGHT = 8
         self._sectors = sectors
-        self._cylinder_length = 20
-        self._cylinder_radius = 5
-        self._cone_height = 8
+        self._cylinder_length = BASE_C_LENGTH
+        self._cylinder_radius = BASE_C_RADIUS
+        self._cone_height = BASE_CO_HEIGHT
         self._cone_radius = self._cone_height / 2
+        self.vertices, self.normals, self.indices = self.generate_vector_mesh(self._sectors)
+        super().__init__()
 
-    def generate_vector_mesh(self, cone_radius, cone_height, cylinder_radius, cylinder_length, sectors):
+    def generate_vector_mesh(self, sectors):
         #Cylinder
         cvertices = []
         cnormals = []
@@ -256,13 +274,14 @@ class VectorMesh(Mesh):
             x = np.cos(thetas[i])
             y = np.sin(thetas[i])
             #Bottom
-            cvertices.append([cylinder_radius * x, cylinder_radius * y, 0])
+            cvertices.append([self._cylinder_radius * x, self._cylinder_radius * y, 0])
             cnormals.append([x, y, 0])
             #Top
-            cvertices.append([cylinder_radius * x, cylinder_radius * y, 0])
-            cnormals.append([x, y, 10])
+            cvertices.append([self._cylinder_radius * x, self._cylinder_radius * y, self._cylinder_length])
+            cnormals.append([x, y, self._cylinder_length])
         
         cvertices.append(0,0,0)
+        cnormals.append(0,0,0)
         middle = len(cvertices)
         for i in range(sectors):
             k = i * 2
@@ -271,6 +290,30 @@ class VectorMesh(Mesh):
 
             #Cylinder bottom
             ctriangles.append([k, k+2, middle])
+
+        #Cone
+        for i in range(sectors+1):
+            x = np.cos(thetas[i])
+            y = np.sin(thetas[i])
+
+            cvertices.append([self._cone_radius * x, self._cone_radius * y, self._cylinder_length])
+            cnormals.append([x, y, self._cylinder_length])
+        #Cone top
+        cvertices.append([0, 0, self._cylinder_length + self._cone_height])
+        cnormals.append([0, 0, self._cylinder_length + self._cone_height])
+
+        top = len(cvertices)
+        for i in range(sectors):
+            k = middle + i + 1
+            k1 = i * 2 + 1
+            ctriangles.append([k, k+1, top])
+
+            #Cone bottom
+            ctriangles.append([k, k1, k+1])
+            ctriangles.append([k+1, k1, k1+2])
+
+        return cvertices, cnormals, ctriangles
+
 class Camera():
     def __init__(self, pos, yaw, pitch, FOV, aspect_ratio, near_clip, far_clip, sens, speed):
         self._pos = np.asarray(pos, dtype=np.float32)
@@ -348,6 +391,8 @@ class Renderer():
         self._shader.pass_vec("viewPosition", self._cam.pos())
         for body in simulation.bodies():
             self._draw_body(body)
+            self._draw_acceleration_vectors(body)
+            self._draw_velocity_vectors(body)
 
     def _draw_body(self, body):
         MIN_RADIUS = 0.03
@@ -361,6 +406,34 @@ class Renderer():
         self._shader.pass_vec("colour", body.colour())
         self._mesh.draw()
 
+    def _draw_acceleration_vectors(self, body):
+        SF = 100.0
+        MIN_RADIUS = 0.03
+        MAX_RADIUS = 0.3
+        SFR = 2000.0
+        pos = body.posvec()
+        radius = min(max(body.radius()*SF, MIN_RADIUS), MAX_RADIUS)
+        model = np.dot(translation_matrix(pos + radius), scale_matrix(SF).astype(np.float32))
+        model = np.dot(model, rotation_matrix(body.accvec()))
+
+        self._shader.pass_mat("model", model)
+        self._shader.pass_vec("colour", (0.0,0.0,1.0))
+        self._mesh.draw()
+
+    def _draw_velocity_vectors(self, body):
+        SF = 100.0
+        MIN_RADIUS = 0.03
+        MAX_RADIUS = 0.3
+        SFR = 2000.0
+        pos = body.posvec()
+        radius = min(max(body.radius()*SF, MIN_RADIUS), MAX_RADIUS)
+        model = np.dot(translation_matrix(pos + radius), scale_matrix(SF).astype(np.float32))
+        model = np.dot(model, rotation_matrix(body.velvec()))
+
+        self._shader.pass_mat("model", model)
+        self._shader.pass_vec("colour", (1.0,0.0,0.0))
+        self._mesh.draw()
+    
     def resize(self, width, height):
         glViewport(0, 0, width, height)
         self._cam.set_aspect_ratio(width, height)
