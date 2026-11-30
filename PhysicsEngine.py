@@ -68,9 +68,8 @@ def calc_accelerations_njit(posvecs, masses, G):
 
 @njit(cache=True, parallel=True, fastmath=True)
 def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
-    accvecs = accelerationCalc(posvecs, masses, G)
     K1r = velvecs.copy()
-    K1v = accvecs
+    K1v = accelerationCalc(posvecs, masses, G)
     K2r = velvecs + K1v * dt / 2
     K2v = accelerationCalc(posvecs + K1r * dt / 2, masses, G)
     K3r = velvecs + K2v * dt / 2
@@ -79,23 +78,22 @@ def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
     K4v = accelerationCalc(posvecs + K3r * dt, masses, G)
     posvecs += (K1r + 2*K2r + 2*K3r + K4r) * dt / 6
     velvecs += (K1v + 2*K2v + 2*K3v + K4v) * dt / 6
+    accvecs[:] = accelerationCalc(posvecs, masses, G)
 
 @njit(cache=True, parallel=True, fastmath=True)
 def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
-    accvecs = accelerationCalc(posvecs, masses, G)
+    accvecs[:] = accelerationCalc(posvecs, masses, G)
+    velvecs += 0.5 * accvecs * dt
     posvecs += velvecs * dt
-    velvecs += accvecs * dt
+    accvecs[:] = accelerationCalc(posvecs, masses, G)
+    velvecs += 0.5 * accvecs * dt
 
 class Integrator(ABC):
-    def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        pass
     @abstractmethod
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
         """Integratpr needs to undergo timestepping"""
 
 class LeapfrogIntegrator(Integrator):
-    def half_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc):
-        velvecs += accelerationCalc.njit(posvecs, masses, G) * dt / 2
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
         LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
 
@@ -140,7 +138,8 @@ class Sim:
         self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc, self._accvecs)
         self._time += self._dt
     def start_sim(self):
-        self._integrator.half_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc)
+        self._accvecs[:] = self._accelerationCalc.njit(self._posvecs,self._masses,self._G)
+        self._simstart = True
     def bodies(self):
         return self._bodies
     def posvec(self, id):

@@ -4,8 +4,8 @@ from Graphics import *
 from PhysicsEngine import *
 
 
-WIDTH = 1280
-HEIGHT = 720
+WIDTH = 600
+HEIGHT = 300
 FPS = 60
 STEPS_PER_FRAME = 10
 
@@ -26,16 +26,16 @@ def assemble_solar_system(sim):
     sim.add_body(earth)
     sim.add_body(moon)
     sim.add_body(mars)
-    sim.add_body(saturn)
     sim.add_body(jupiter)
+    sim.add_body(saturn)
     sim.add_body(uranus)
     sim.add_body(neptune)
 
 def assemlbe_random_system(sim, num_bodies):
     for i in range(num_bodies):
         mass = np.random.uniform(1e-5, 1e-2)
-        radius = np.random.uniform(1e-5, 1e-3)
-        pos = np.random.uniform(-10, 10, size=3)
+        radius = np.random.uniform(1e-10, 1e-9)
+        pos = np.random.uniform(-5, 5, size=3)
         vel = np.random.uniform(-0.01, 0.01, size=3)
         body = Body(i, mass, radius, pos, vel)
         sim.add_body(body)
@@ -47,24 +47,25 @@ class APP():
         NEAR_CLIP = 0.1
         FAR_CLIP = 1000.0
         SENS = 0.005
-        SPEED = 3.5
+        SPEED = 0.5
         AMBIENT_LIGHT = (0.15, 0.15, 0.15)
         DIFFUSE_LIGHT = (0.9, 0.9, 0.9)
-        SPECULAR_LIGHT = (0.5, 0.5, 0.5)
+        SPECULAR_LIGHT = (0.2, 0.2, 0.2)
         pygame.init()
         self._window = pygame.display.set_mode((WIDTH, HEIGHT), DOUBLEBUF | OPENGL | RESIZABLE)
         pygame.display.set_caption("Solar System Sim")
         self._shader = Shaders(VERTEX_SHADER, FRAGMENT_SHADER)
-        self._mesh = SphereMesh(2)
+        self._sphere_mesh = SphereMesh(2)
+        self._vector_mesh = VectorMesh(18)
         self._camera = Camera(START_POS, 0, 0, FOV, WIDTH/HEIGHT, NEAR_CLIP, FAR_CLIP, SENS, SPEED)
         self._light = DirectionalLight((-1.0, -1.0, -1.0), AMBIENT_LIGHT, DIFFUSE_LIGHT, SPECULAR_LIGHT)
-        self._renderer = Renderer(self._shader, self._mesh, self._camera, self._light)
+        self._renderer = Renderer(self._shader, self._sphere_mesh, self._vector_mesh, self._camera, self._light)
         self._renderer.resize(WIDTH, HEIGHT)
         self._integrator = LeapfrogIntegrator()
         self._accelerationCalc = NoOptimisation()
         self._sim = Sim(adjusted_G, dt, self._integrator, self._accelerationCalc)
-        #assemble_solar_system(self._sim)
-        assemlbe_random_system(self._sim, 100)
+        assemble_solar_system(self._sim)
+        #assemlbe_random_system(self._sim, 1000)
         self._sim.start_sim()
         self._clock = pygame.time.Clock()
         self._running = True
