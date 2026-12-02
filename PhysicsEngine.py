@@ -7,8 +7,8 @@ adjusted_G = 4*np.pi**2  # Makes earth orbit 1 time unit with distance in AU and
 dt = 1/1000
 
 class Body:
-    def __init__(self, Num, mass, radius, posvec, velvec, colour = (1.0, 1.0, 0.0)):
-        self._Num = Num
+    def __init__(self, name, mass, radius, posvec, velvec, colour = (1.0, 1.0, 0.0)):
+        self._Name = name
         self._mass = mass
         self._radius = radius
         self._posvec = np.array(posvec)
@@ -20,8 +20,8 @@ class Body:
     def _addToSim(self, sim, id):
         self._currentSim = sim
         self._id = id
-    def Num(self):
-        return self._Num
+    def Name(self):
+        return self._Name
     def mass(self):
         return self._mass
     def radius(self):
@@ -94,22 +94,29 @@ class Integrator(ABC):
         """Integratpr needs to undergo timestepping"""
 
 class LeapfrogIntegrator(Integrator):
+    Name = "Leapfrog"
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
         LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
 
 class RK4(Integrator):
+    Name = "RK4"
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
         RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
 
 class AccelerationCalc(ABC):
+    Name = ""
     def __init__(self, func):
         self.njit = func
+    def name(self):
+        return self.Name
 
 class NoOptimisation(AccelerationCalc):
+    Name = "NoOptimisation"
     def __init__(self):
         super().__init__(calc_accelerations_njit)
     
 class BarnesHut(AccelerationCalc):
+    Name = "BarnesHut"
     def __init__(self, theta):
         self.theta = theta
         super().__init__(calc_barnes_hut(theta))
@@ -148,3 +155,7 @@ class Sim:
         return self._velvecs[id]
     def accvec(self, id):
         return self._accvecs[id]
+    def G(self):
+        return self.G
+    def dt(self):
+        return dt
