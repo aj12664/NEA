@@ -2,12 +2,15 @@ import pygame
 from pygame.locals import *
 from Graphics import *
 from PhysicsEngine import *
+from FileHandler import SaveManager, sim_to_data, data_to_sim
 
 
 WIDTH = 600
 HEIGHT = 300
 FPS = 60
-STEPS_PER_FRAME = 10
+STEPS_PER_FRAME = 1
+
+UPDATES = 0
 
 def assemble_solar_system(sim):
     sun = Body(0, 1.0, 0.00465, (0, 0, 0), (0, -0.00337, 0), (1.0, 1.0, 0.0))
@@ -64,8 +67,10 @@ class APP():
         self._integrator = LeapfrogIntegrator()
         self._accelerationCalc = NoOptimisation()
         self._sim = Sim(adjusted_G, dt, self._integrator, self._accelerationCalc)
-        assemble_solar_system(self._sim)
-        #assemlbe_random_system(self._sim, 1000)
+        self._saves = SaveManager()
+        self._steps_per_frame = STEPS_PER_FRAME
+        #assemble_solar_system(self._sim)
+        assemlbe_random_system(self._sim, 3000)
         self._sim.start_sim()
         self._clock = pygame.time.Clock()
         self._running = True
@@ -84,9 +89,15 @@ class APP():
             if event.type == pygame.KEYDOWN:
                 if event.key == K_SPACE:
                     self._paused = not self._paused
+                if event.key == K_5:
+                    self._save_sim()
+                if event.key == K_9:
+                    self._load_sim()
     def _update(self):
+        global UPDATES
+        UPDATES += 1
         if not self._paused:
-            for i in range(STEPS_PER_FRAME):
+            for i in range(self._steps_per_frame):
                 self._sim.step()
     def run(self):
         while self._running:
@@ -100,9 +111,19 @@ class APP():
         self._renderer.cleanup()
         pygame.quit()
 
+    def _save_sim(self, filename="tempsave.json"):
+        self._saves.save(sim_to_data(self._sim, self._steps_per_frame, self._paused), filename)
+
+    def _load_sim(self, filename="tempsave.json"):
+        data = self._saves.load(filename)
+        self._sim = data_to_sim(data)
+        self._sim.start_sim()
+        self._steps_per_frame = data.settings.steps_per_frame
+        self._paused = data.settings.paused
+
 if __name__ == "__main__":
     app = APP()
-    app.run()   
+    app.run()
 
 
 

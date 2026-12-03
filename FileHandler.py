@@ -23,10 +23,9 @@ def data_to_bodies(body_data, Body):
 
 def sim_to_data(sim, steps_per_frame, paused):
     settings = SimSettings(sim.integrator().name(), sim.acceleration_calc().name(), sim.dt(), steps_per_frame, sim.G(), paused)
-    velocities = sim.velocities()
     bodies = []
     for i, body in enumerate(sim.bodies()):
-        bodies.append(bodies_to_data(body, velocities[i]))
+        bodies.append(bodies_to_data(body, sim.velvec(i)))
     return SimData(settings, bodies, sim.time())
 
 def data_to_sim(data):
@@ -37,14 +36,14 @@ def data_to_sim(data):
         integrator = RK4()
     elif settings.integrator == LeapfrogIntegrator.name():
         integrator = LeapfrogIntegrator()
-    if integrator == None:
+    if integrator is None:
         print("Integrator not in JSON")
         quit()
     if settings.acc_calc == BarnesHut.name():
         accelerationCalc = BarnesHut()
     elif settings.acc_calc == NoOptimisation.name():
-        accelerationCalc = NoOptimisation
-    if accelerationCalc == None:
+        accelerationCalc = NoOptimisation()
+    if accelerationCalc is None:
         print("Acceleration calculator not in JSON")
         quit()
     sim = Sim(settings.G, settings.time_step, integrator, accelerationCalc)
