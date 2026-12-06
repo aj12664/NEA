@@ -21,8 +21,8 @@ def data_to_bodies(body_data, Body):
     return Body(body_data.name(), body_data.mass(), body_data.rad(), list_to_vec(body_data.pos()), list_to_vec(body_data.vel()), tuple(body_data.colour()))
 
 
-def sim_to_data(sim, steps_per_frame, paused):
-    settings = SimSettings(sim.integrator().name(), sim.acceleration_calc().name(), sim.dt(), steps_per_frame, sim.G(), paused)
+def sim_to_data(sim, steps_per_frame, paused, theta):
+    settings = SimSettings(sim.integrator().name(), sim.acceleration_calc().name(), sim.dt(), steps_per_frame, sim.G(), paused, theta)
     bodies = []
     for i, body in enumerate(sim.bodies()):
         bodies.append(bodies_to_data(body, sim.velvec(i)))
@@ -40,9 +40,9 @@ def data_to_sim(data):
         print("Integrator not in JSON")
         quit()
     if settings.acc_calc == BarnesHut.name():
-        accelerationCalc = BarnesHut()
+        accelerationCalc = BarnesHut(settings.theta)
     elif settings.acc_calc == NoOptimisation.name():
-        accelerationCalc = NoOptimisation()
+        accelerationCalc = NoOptimisation(settings.theta)
     if accelerationCalc is None:
         print("Acceleration calculator not in JSON")
         quit()
@@ -54,14 +54,14 @@ def data_to_sim(data):
 
 
 class SimSettings():
-    def __init__(self, integrator, acc_calc, time_step, steps_per_frame, G, paused):
+    def __init__(self, integrator, acc_calc, time_step, steps_per_frame, G, paused, theta):
         self.integrator = integrator
         self.acc_calc = acc_calc
         self.time_step = time_step
         self.steps_per_frame = steps_per_frame
         self.G = G
         self.paused = paused
-
+        self.theta = theta
     def to_dict(self):
         sim_data = {
             "integrator" : self.integrator,
@@ -69,7 +69,8 @@ class SimSettings():
             "time_step" : self.time_step,
             "steps_per_frame" : self.steps_per_frame,
             "G" : self.G,
-            "paused" : self.paused
+            "paused" : self.paused,
+            "theta" : self.theta
         }
         return sim_data
 

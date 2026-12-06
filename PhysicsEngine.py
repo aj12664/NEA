@@ -5,6 +5,7 @@ import scipy
 
 adjusted_G = 4*np.pi**2  # Makes earth orbit 1 time unit with distance in AU and mass in solar masses
 dt = 1/1000
+initial_theta = 1.0
 
 class Body:
     def __init__(self, name, mass, radius, posvec, velvec, colour = (1.0, 1.0, 0.0)):
@@ -50,7 +51,7 @@ def calc_barnes_hut(theta):
 
 
 @njit(cache=True, parallel=True, fastmath=True)
-def calc_accelerations_njit(posvecs, masses, G):
+def calc_accelerations_njit(posvecs, masses, G, theta):
     n = len(masses)
     accelerations = np.zeros((n, 3))
     for i in prange(n):
@@ -67,59 +68,65 @@ def calc_accelerations_njit(posvecs, masses, G):
     return accelerations
 
 @njit(cache=True, parallel=True, fastmath=True)
-def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
+def RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, theta):
     K1r = velvecs.copy()
-    K1v = accelerationCalc(posvecs, masses, G)
+    K1v = accelerationCalc(posvecs, masses, G, theta)
     K2r = velvecs + K1v * dt / 2
-    K2v = accelerationCalc(posvecs + K1r * dt / 2, masses, G)
+    K2v = accelerationCalc(posvecs + K1r * dt / 2, masses, G, theta)
     K3r = velvecs + K2v * dt / 2
-    K3v = accelerationCalc(posvecs + K2r * dt / 2, masses, G)
+    K3v = accelerationCalc(posvecs + K2r * dt / 2, masses, G, theta)
     K4r = velvecs + K3v * dt
-    K4v = accelerationCalc(posvecs + K3r * dt, masses, G)
+    K4v = accelerationCalc(posvecs + K3r * dt, masses, G, theta)
     posvecs += (K1r + 2*K2r + 2*K3r + K4r) * dt / 6
     velvecs += (K1v + 2*K2v + 2*K3v + K4v) * dt / 6
-    accvecs[:] = accelerationCalc(posvecs, masses, G)
+    accvecs[:] = accelerationCalc(posvecs, masses, G, theta)
 
 @njit(cache=True, parallel=True, fastmath=True)
-def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
-    accvecs[:] = accelerationCalc(posvecs, masses, G)
+def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, theta):
+    accvecs[:] = accelerationCalc(posvecs, masses, G, theta)
     velvecs += 0.5 * accvecs * dt
     posvecs += velvecs * dt
-    accvecs[:] = accelerationCalc(posvecs, masses, G)
+    accvecs[:] = accelerationCalc(posvecs, masses, G, theta)
     velvecs += 0.5 * accvecs * dt
 
 class Integrator(ABC):
     @abstractmethod
-    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, theta):
         """Integratpr needs to undergo timestepping"""
+    @classmethod
+    def name(cls):
+        return cls.Name
 
 class LeapfrogIntegrator(Integrator):
     Name = "Leapfrog"
-    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
-        LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, theta):
+        LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs, theta)
 
 class RK4(Integrator):
     Name = "RK4"
-    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs):
-        RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs)
+    def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, theta):
+        RK4_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc.njit, accvecs, theta)
 
 class AccelerationCalc(ABC):
-    Name = ""
-    def __init__(self, func):
+    def __init__(self, func, theta):
         self.njit = func
-    def name(self):
-        return self.Name
-
+        self._theta = float(theta)
+    @classmethod
+    def name(cls):
+        return cls.Name
+    def update_theta(self, theta):
+        self.theta = float(theta)
+    def theta(self):
+        return self._theta
 class NoOptimisation(AccelerationCalc):
     Name = "NoOptimisation"
-    def __init__(self):
-        super().__init__(calc_accelerations_njit)
+    def __init__(self, theta = 0.0):
+        super().__init__(calc_accelerations_njit, theta)
     
 class BarnesHut(AccelerationCalc):
     Name = "BarnesHut"
     def __init__(self, theta):
-        self.theta = theta
-        super().__init__(calc_barnes_hut(theta))
+        super().__init__(calc_barnes_hut, theta)
 
 class Sim:
     def __init__(self, G, dt, integrator, accelerationCalc):
@@ -134,6 +141,7 @@ class Sim:
         self._bodies = []
         self._time = 0
         self._simstart = False
+
     def add_body(self, body):
         self._bodies.append(body)
         self._posvecs = np.vstack((self._posvecs, body.posvec()))
@@ -142,10 +150,10 @@ class Sim:
         self._accvecs = np.vstack((self._accvecs, body.accvec()))
         body._addToSim(self, len(self._bodies)-1)
     def step(self):
-        self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc, self._accvecs)
+        self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc, self._accvecs, initial_theta)
         self._time += self._dt
     def start_sim(self):
-        self._accvecs[:] = self._accelerationCalc.njit(self._posvecs,self._masses,self._G)
+        self._accvecs[:] = self._accelerationCalc.njit(self._posvecs,self._masses,self._G, initial_theta)
         self._simstart = True
     def bodies(self):
         return self._bodies
@@ -156,6 +164,16 @@ class Sim:
     def accvec(self, id):
         return self._accvecs[id]
     def G(self):
-        return self.G
+        return self._G
     def dt(self):
-        return dt
+        return self._dt
+    def integrator(self):
+        return self._integrator
+    def acceleration_calc(self):
+        return self._accelerationCalc
+    def time(self):
+        return self._time
+    def set_time(self, time):
+        self._time = time
+    def theta(self):
+        return self._theta
