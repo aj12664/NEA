@@ -90,18 +90,17 @@ def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, the
     velvecs += 0.5 * accvecs * dt
 
 @njit(cache=True, parallel=True, fastmath=True)
-def detect_collisions(posvec, velvec, radii):
-    #collisions = np.empty((0,3))
+def detect_collisions(posvecs, radii):
     n = len(radii)
     collided = []
     for i in prange(n):
-        if i not in collided:
-            for j in range(n):
-                distance = np.linalg.norm(posvec[i] - posvec[j])
-                if distance < radii[i]:
-                    #collisions = np.append([sim.bodies[i], sim.bodies[j]])
-                    collided.append(j)
-                    collided.append(i)
+        for j in range(i+1, n):
+            dx = posvecs[i, 0] - posvecs[j, 0]
+            dy = posvecs[i, 1] - posvecs[j, 1]
+            dz = posvecs[i, 2] - posvecs[j, 2]
+            rs = radii[i] + radii[j]
+            if dx*dx + dy*dy + dz*dz < rs*rs:
+                collided.append((i, j))
     return collided
 
 
@@ -163,7 +162,7 @@ class InelasticCollisions(CollisionsHandler):
     def __init__(self, detector = detect_collisions):
         self._detector = detector
     def handle_collisions(self, sim):
-        collisions = self._detector(sim)
+        collisions = self._detector(sim.posvecs(), sim.radii())
         if len(collisions) == 0:
             return 0.0
         return sim.merge(collisions)
@@ -183,6 +182,7 @@ class Sim:
         self._simstart = False
         self._radii = np.empty(0)
 
+    #SIM EDITTING
     def add_body(self, body):
         self._bodies.append(body)
         self._posvecs = np.vstack((self._posvecs, body.posvec()))
@@ -197,14 +197,31 @@ class Sim:
     def start_sim(self):
         self._accvecs[:] = self._accelerationCalc.njit(self._posvecs,self._masses,self._G, initial_theta)
         self._simstart = True
-    def bodies(self):
-        return self._bodies
+    def merge(self, collisions):
+        keep = np.ones(len(self._masses), dtype=bool)
+        new = []
+        E_lost = 0.0
+        for i,j in collisions:
+    def set_time(self, time):
+        self._time = time
+
+    #Individual body getters
     def posvec(self, id):
         return self._posvecs[id]
     def velvec(self, id):
         return self._velvecs[id]
     def accvec(self, id):
         return self._accvecs[id]
+
+    #All body getters
+    def radii(self):
+        return self._radii
+    def posvecs(self):
+        return self._posvecs
+    def bodies(self):
+        return self._bodies
+
+    #Sim settings getters
     def G(self):
         return self._G
     def dt(self):
@@ -215,12 +232,3 @@ class Sim:
         return self._accelerationCalc
     def time(self):
         return self._time
-    def set_time(self, time):
-        self._time = time
-    def merge(self, collisions):
-        n = len(collisions)
-        for i in range(n, step=2):
-            momentum = self._masses[collisions[i]] * self._velvecs[collisions[i]] + self._masses[collisions[i+1]] * self._velvecs[collisions[i+1]]
-            pass
-    def radii(self, id):
-        return self._radii[id]
