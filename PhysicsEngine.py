@@ -89,6 +89,22 @@ def LF_time_step(posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, the
     accvecs[:] = accelerationCalc(posvecs, masses, G, theta)
     velvecs += 0.5 * accvecs * dt
 
+@njit(cache=True, parallel=True, fastmath=True)
+def detect_collisions(posvec, velvec, radii):
+    #collisions = np.empty((0,3))
+    n = len(radii)
+    collided = []
+    for i in prange(n):
+        if i not in collided:
+            for j in range(n):
+                distance = np.linalg.norm(posvec[i] - posvec[j])
+                if distance < radii[i]:
+                    #collisions = np.append([sim.bodies[i], sim.bodies[j]])
+                    collided.append(j)
+                    collided.append(i)
+    return collided
+
+
 class Integrator(ABC):
     @abstractmethod
     def time_step(self, posvecs, velvecs, masses, G, dt, accelerationCalc, accvecs, theta):
@@ -128,6 +144,30 @@ class BarnesHut(AccelerationCalc):
     def __init__(self, theta):
         super().__init__(calc_barnes_hut, theta)
 
+class CollisionsHandler(ABC):
+    Name = ""
+    @abstractmethod
+    def handle_collisions(self, sim):
+        "Will modifiy the simulation and return the energy lost"
+    @classmethod
+    def name(cls):
+        return cls.Name
+
+class PointMasses(CollisionsHandler):
+    Name = "PointMasses"
+    def handle_collisions(self, sim):
+        return 0.0
+
+class InelasticCollisions(CollisionsHandler):
+    Name = "InelasticCollisions"
+    def __init__(self, detector = detect_collisions):
+        self._detector = detector
+    def handle_collisions(self, sim):
+        collisions = self._detector(sim)
+        if len(collisions) == 0:
+            return 0.0
+        return sim.merge(collisions)
+        
 class Sim:
     def __init__(self, G, dt, integrator, accelerationCalc):
         self._G = G
@@ -141,6 +181,7 @@ class Sim:
         self._bodies = []
         self._time = 0
         self._simstart = False
+        self._radii = np.empty(0)
 
     def add_body(self, body):
         self._bodies.append(body)
@@ -148,6 +189,7 @@ class Sim:
         self._velvecs = np.vstack((self._velvecs, body.velvec()))
         self._masses = np.append(self._masses, body.mass())
         self._accvecs = np.vstack((self._accvecs, body.accvec()))
+        self._radii = np.append(self._radii, body.radius())
         body._addToSim(self, len(self._bodies)-1)
     def step(self):
         self._integrator.time_step(self._posvecs, self._velvecs, self._masses, self._G, self._dt, self._accelerationCalc, self._accvecs, initial_theta)
@@ -175,5 +217,10 @@ class Sim:
         return self._time
     def set_time(self, time):
         self._time = time
-    def theta(self):
-        return self._theta
+    def merge(self, collisions):
+        n = len(collisions)
+        for i in range(n, step=2):
+            momentum = self._masses[collisions[i]] * self._velvecs[collisions[i]] + self._masses[collisions[i+1]] * self._velvecs[collisions[i+1]]
+            pass
+    def radii(self, id):
+        return self._radii[id]
